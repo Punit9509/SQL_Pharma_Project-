@@ -1,0 +1,156 @@
+--Find the total revenue generated across all products.
+
+SELECT TOP 3
+Product_id,
+CAST(SUM(gross_sales_usd) AS DECIMAL (12,2)) AS TotalRevenue
+FROM dbo.clean_pharma_sales
+GROUP BY Product_id
+ORDER BY TotalRevenue DESC;
+
+-- Find Top 3 Products by Revenue--
+SELECT TOP 3
+Product_id,
+CAST(SUM(gross_sales_usd) AS DECIMAL (12,2)) AS TotalRevenue
+FROM dbo.clean_pharma_sales
+GROUP BY Product_id
+ORDER BY TotalRevenue ASC
+
+--Find the total number of units shipped across all historical records.
+SELECT 
+COUNT(units_shipped) TotalUnitsshipped
+FROM dbo.clean_pharma_sales;
+
+--Count the total number of unique products in the company portfolio.
+SELECT
+COUNT(Product_id) TotalProducts,
+COUNT(DISTINCT Product_id) UniqueProducts
+FROM dbo.clean_pharma_products
+
+--Name all the unique products--
+SELECT 
+product_id,
+COUNT(Product_id) TotalProducts
+FROM dbo.clean_pharma_products
+GROUP BY Product_id
+HAVING COUNT(Product_id) > 1;
+
+--Count the total number of active salespeople in the company directory.--
+SELECT 
+COUNT(DISTINCT salesperson_id) TotalActiveSalesperson
+FROM dbo.clean_pharma_sales;
+
+--List all products that are stored under 'deep freeze' conditions.
+SELECT 
+Product_id,
+storage_requirement
+FROM dbo.clean_pharma_products
+WHERE storage_requirement = 'deep freeze';
+
+--List all transactions where the transaction value exceeded $10,000--
+SELECT
+transaction_id,
+gross_sales_usd AS Transaction_value
+FROM dbo.clean_pharma_sales
+WHERE gross_sales_usd > 10000;
+
+--Display the top 10 largest transactions sorted by revenue.
+SELECT TOP 10
+transaction_id,
+gross_sales_usd AS Transaction_value
+FROM dbo.clean_pharma_sales
+ORDER BY gross_sales_usd DESC;
+
+--Display the 5 smallest shipments sorted by units shipped.
+SELECT TOP 5
+transaction_id,
+units_shipped 
+FROM dbo.clean_pharma_sales
+WHERE units_shipped >= 0
+ORDER BY units_shipped ASC;
+
+--Calculate the average gross sales value per transaction for each product.
+	SELECT 
+	Product_id,
+	COUNT(transaction_id),
+	(SUM(gross_sales_usd)/NULLIF(SUM(units_shipped),0)) Avggrosssales
+	FROM dbo.clean_pharma_sales
+	GROUP BY Product_id;
+
+--Find the maximum and minimum single-transaction values in the sales table.
+WITH CTE_RankTransaction AS
+(
+SELECT 
+transaction_id,
+Gross_sales_usd,
+ROW_NUMBER() OVER(ORDER BY gross_sales_usd DESC) HighestTransaction,
+ROW_NUMBER() OVER(ORDER BY gross_sales_usd ASC) LowestTransaction
+FROM dbo.clean_pharma_sales
+)
+SELECT 
+transaction_id,
+gross_sales_usd
+FROM CTE_Ranktransaction
+WHERE HighestTransaction = 1 OR Lowesttransaction = 1
+ORDER BY gross_sales_usd DESC
+
+--Identify the count of products missing an FDA approval year.
+SELECT 
+COUNT(Product_id) 
+FROM dbo.clean_pharma_products
+WHERE FDA_Approval_year IS NULL;
+
+--List all salespeople who do not have an assigned manager ID.--
+SELECT
+PSP.salesperson_id,
+PSP.first_name,
+DPR.regional_manager
+FROM dbo.pharma_salespeople AS PSP
+LEFT JOIN dbo.pharma_regions AS DPR
+ON PSP.assigned_region_id = DPR.region_id
+WHERE PSP.salesperson_id IS NULL;
+
+--Calculate total revenue broken down by individual product ID.
+SELECT
+DPP.Product_id,
+CAST(SUM(DPS.gross_sales_usd) AS DECIMAL (12,2)) AS TotalRevenue
+FROM dbo.clean_pharma_products AS DPP
+LEFT JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id
+GROUP BY DPP.product_id;
+
+--Calculate total units shipped broken down by destination region ID.
+SELECT 
+DPR.Region_id,
+SUM(DPS.units_shipped) TotalUnitsshipped
+FROM dbo.pharma_regions AS DPR
+LEFT JOIN dbo.clean_pharma_sales AS DPS
+ON DPR.Region_id = DPS.destination_region_id
+GROUP BY DPR.Region_id
+ORDER BY Totalunitsshipped DESC;
+
+--Find the total number of orders handled by each salesperson ID.
+SELECT * FROM dbo.clean_pharma_sales
+SELECT 
+salesperson_id,
+COUNT(transaction_id) AS Orderhandledbysalesperson
+FROM dbo.clean_pharma_sales;
+
+--Find the total revenue for each drug brand name.
+SELECT 
+DPP.Drug_brand_name,
+CAST(SUM(DPS.gross_sales_usd) AS DECIMAL (12,2)) TotalRevenue
+FROM dbo.clean_pharma_products AS DPP
+JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id
+GROUP BY DPP.Drug_brand_name;
+
+--Calculate total units shipped to each Region Name.--
+SELECT 
+DPR.Region_id,
+DPR.territory_name AS Region_Name,
+SUM(DPS.units_shipped) AS TotalUnitshipped
+FROM dbo.Pharma_regions AS DPR
+JOIN dbo.clean_pharma_sales AS DPS
+ON DPR.region_id = DPS.destination_region_id
+GROUP BY DPR.Region_id,
+DPR.territory_name;
