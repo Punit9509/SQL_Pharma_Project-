@@ -1,0 +1,380 @@
+--Extract the year component from all order dates to see transactions by calendar year.
+SELECT * FROM dbo.clean_pharma_sales;
+SELECT
+YEAR(TRY_CAST(order_date AS DATE)) Saleyear,
+transaction_id,
+CAST(Gross_sales_usd AS DECIMAL (12,2)) AS Grosssales
+FROM dbo.clean_pharma_sales;
+
+--Extract the month component from all order dates to analyze seasonal patterns.
+SELECT 
+MONTH(TRY_CAST(Order_date AS DATE)) Month_Number,
+DATENAME(MONTH,TRY_CAST(Order_date AS DATE)) Month_Name,
+SUM(Gross_sales_usd) Totalsales
+FROM dbo.clean_pharma_sales
+ORDER BY Month_Number;
+
+--Find all transactions that occurred specifically in the year 2025.
+SELECT * FROM dbo.clean_pharma_sales
+SELECT 
+YEAR(TRY_CAST(order_date AS DATE)) SaleYear,
+transaction_id
+FROM dbo.clean_pharma_sales
+WHERE YEAR(TRY_CAST(order_date AS DATE)) = 2025;
+
+--Filter for transactions that occurred within the first quarter (Q1) of any calendar year.
+WITH CTE_SUMMARY AS
+(
+SELECT
+YEAR(TRY_CAST(order_date AS DATE)) Year,
+MONTH(TRY_CAST(order_date AS DATE)) Month_number,
+DATENAME(MONTH,TRY_CAST(order_date AS DATE)) Month_Name,
+gross_sales_usd
+FROM dbo.clean_pharma_sales
+WHERE YEAR(TRY_CAST(order_date AS DATE)) IS NOT NULL
+)
+SELECT 
+*,
+CASE 
+    WHEN Month_number IN (1,2,3) THEN 'Quarter1'
+    ELSE 'Empty'
+END Quarter
+FROM CTE_SUMMARY
+WHERE Month_Number IN (1,2,3)
+ORDER BY Month_Number ASC, YEAR ASC;
+
+--Classify products as 'Long-approved' if approved before 2015, else 'Recently-approved'.
+SELECT 
+Product_id,
+Drug_brand_name,
+storage_requirement,
+FDA_Approval_Year,
+CASE  
+    WHEN FDA_Approval_Year <= 2015 THEN 'Long Approved'
+    ELSE 'Recently Approved'
+END Status
+FROM dbo.clean_pharma_Products
+ORDER BY FDA_Approval_Year DESC;
+
+--Classify transactions as 'High Value' ($>50k), 'Mid Value' ($10k-$50k), or 'Low Value'.
+SELECT
+transaction_id,
+Gross_sales_usd,
+CASE 
+    WHEN Gross_sales_usd >= 50000 THEN 'High Value'
+    WHEN Gross_sales_usd BETWEEN 10000 AND 50000 THEN 'Mid Value'
+    ELSE 'Low Value'
+END Transaction_classified
+FROM dbo.clean_pharma_sales
+ORDER BY Gross_sales_usd DESC;
+
+--Find all transactions whose revenue is strictly higher than the overall average transaction value.
+SELECT 
+transaction_id,
+product_id,
+gross_sales_usd
+FROM dbo.clean_pharma_sales
+WHERE gross_sales_usd > (SELECT AVG(gross_sales_usd) FROM dbo.clean_pharma_sales);
+
+--List all products that have never recorded a single sale.
+SELECT 
+DPP.Product_id,
+DPS.gross_sales_usd,
+DPS.transaction_id
+FROM dbo.clean_pharma_products AS DPP
+LEFT JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id
+WHERE DPP.product_id IS NULL;
+
+--List all salespeople who have made at least one sale of a 'deep freeze' drug.
+SELECT 
+DPS.salesperson_id,
+DPS.transaction_id,
+DPP.storage_requirement
+FROM dbo.clean_pharma_sales AS DPS
+JOIN dbo.clean_pharma_products AS DPP
+ON DPS.product_id = DPP.product_id
+WHERE DPP.storage_requirement = 'deep freeze';
+
+--Select unique storage requirements, stripping trailing spaces and converting to lowercase.
+SELECT
+DISTINCT LOWER(TRIM(storage_requirement)) Length
+FROM dbo.clean_pharma_products;
+
+--Find all products where the brand name contains the phrase 'Extra Strength' or 'XR'.
+SELECT 
+Product_id,
+Drug_brand_name
+FROM dbo.clean_pharma_products
+WHERE Drug_brand_name LIKE '%Extra Strength%' OR Drug_brand_name LIKE '%XR%';
+
+--Calculate total revenue per product, then find the average product revenue across the company.
+WITH CTE_Revenuebyproduct AS
+(
+SELECT 
+product_id,
+CAST(SUM(gross_sales_usd) AS DECIMAL (12,2)) Revenueperproduct
+FROM dbo.clean_pharma_sales
+GROUP BY Product_id 
+)
+SELECT
+product_id,
+CAST(AVG(Revenueperproduct) OVER() AS DECIMAL (12,2)) Avgproductrevenue
+FROM CTE_Revenuebyproduct;
+
+--Identify the top-performing drug brand name in each individual storage category.
+WITH CTE_RevenuebybrandName AS
+(
+SELECT
+DPP.Drug_brand_name,
+DPP.storage_requirement,
+CAST(SUM(DPS.gross_sales_usd) AS DECIMAL (12,2)) TotalRevenue,
+ROW_NUMBER() OVER(PARTITION BY DPP.storage_requirement ORDER BY SUM(DPS.gross_sales_usd) DESC) RankRevenue
+FROM dbo.clean_pharma_products AS DPP
+JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id
+GROUP BY DPP.drug_brand_name, DPP.storage_requirement
+)
+SELECT 
+Drug_brand_name,
+storage_requirement,
+TotalRevenue
+FROM CTE_RevenuebybrandName 
+WHERE RankRevenue = 1;
+
+--Calculate total revenue per salesperson, then find the salesperson who made the most money.
+SELECT TOP 1
+salesperson_id,
+CAST(SUM(gross_sales_usd) AS DECIMAL (12,2)) TotalRevenue
+FROM dbo.clean_pharma_sales
+GROUP BY salesperson_id
+ORDER BY TotalRevenue DESC;
+
+--Calculate the percentage contribution of each region's sales to the overall total sales.
+SELECT
+destination_region_id AS Region_id,
+CAST(SUM(gross_sales_usd) OVER() AS DECIMAL (12,2)) Overallsales,
+CAST(SUM(gross_sales_usd) OVER(PARTITION BY destination_region_id) AS DECIMAL (12,2)) Regionwisesales,
+CONCAT(CAST(SUM(gross_sales_usd) OVER(PARTITION BY destination_region_id) *100/
+SUM(gross_sales_usd) OVER() AS DECIMAL (12,2)), '%') AS Percentagecontribution
+FROM dbo.clean_pharma_sales;
+
+--Rank drugs within their specific storage categories based on their unit costs
+SELECT
+DPP.Product_id,
+DPP.drug_brand_name,
+DPP.storage_requirement,
+CAST(DPS.gross_sales_usd/NULLIF(DPS.Units_shipped,0) AS DECIMAL (12,2)) AS Unitcost,
+ROW_NUMBER() OVER(PARTITION BY DPP.storage_requirement 
+ORDER BY CAST(DPS.gross_sales_usd/NULLIF(DPS.Units_shipped,0) AS DECIMAL (12,2))) Rank_sales
+FROM dbo.clean_pharma_products AS DPP
+JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id;
+
+--Calculate a running total of gross sales revenue ordered chronologically by date.
+SELECT
+Product_id,
+order_date,
+gross_sales_usd,
+CAST(SUM(gross_sales_usd) OVER(ORDER BY Order_date ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS DECIMAL (12,2)) Runningtotal
+FROM dbo.clean_pharma_sales
+WHERE Product_id IS NOT NULL
+ORDER BY Order_date ASC;
+
+--Calculate a running total of units shipped separately for each individual product line.
+SELECT 
+Product_id,
+order_date,
+SUM(units_shipped) OVER(PARTITION BY Product_id ORDER BY Order_date ASC 
+ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) RunningTotal
+FROM dbo.clean_pharma_sales
+WHERE Product_id IS NOT NULL;
+
+--Row-number all transactions per destination region to find the earliest order date per region.
+SELECT 
+transaction_id,
+destination_region_id,
+order_date,
+ROW_NUMBER() OVER(PARTITION BY destination_region_id ORDER BY order_date ASC) Rank_transactions
+FROM dbo.clean_pharma_sales;
+
+--Compare each transaction's revenue against the previous day's revenue value.
+SELECT 
+transaction_id,
+order_date,
+CAST(gross_sales_usd AS DECIMAL (12,2)) CurrentdayRevenue,
+CAST(LAG(gross_sales_usd) OVER(ORDER BY Order_date ASC) AS DECIMAL (12,2)) PreviousdayRevenue,
+CAST(gross_sales_usd AS DECIMAL (12,2)) - 
+CAST(LAG(gross_sales_usd) OVER(ORDER BY Order_date ASC) AS DECIMAL (12,2)) RevenueDifference
+FROM dbo.clean_pharma_sales;
+
+--Compare each transaction's shipment volume against the next consecutive order volume.
+SELECT
+transaction_id,
+order_date,
+units_shipped,
+LEAD(units_shipped) OVER(ORDER BY Order_date ASC) Nextorder,
+LEAD(units_shipped) OVER(ORDER BY Order_date ASC) - units_shipped AS Shipment_comparison
+FROM dbo.clean_pharma_sales;
+
+--Find all product IDs that exist in the products master table but have no matching rows in sales.
+SELECT
+DPP.product_id,
+DPS.transaction_id,
+DPS.gross_sales_usd
+FROM dbo.clean_pharma_products AS DPP
+LEFT JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.Product_id = DPS.Product_id
+WHERE DPS.product_id IS NULL;
+
+--Calculate the average revenue generated per individual unit shipped for each product.
+SELECT
+Product_id,
+SUM(gross_sales_usd)/NULLIF(SUM(units_shipped),0) Avgrevenueperunit
+FROM dbo.clean_pharma_sales
+GROUP BY Product_id;
+
+--Count how many high-value transactions ($>10k) occurred for each product category.
+SELECT 
+DPP.storage_requirement,
+COUNT(DPS.transaction_id) transaction_count,
+SUM(DPS.gross_sales_usd) Totalsales
+FROM dbo.clean_pharma_products AS DPP
+JOIN dbo.clean_pharma_sales AS DPS
+ON DPP.product_id = DPS.product_id
+WHERE DPS.gross_sales_usd > 10000
+GROUP BY 
+DPP.storage_requirement
+ORDER BY Totalsales DESC;
+
+--Find salespeople who generated higher total sales than their specific manager's total sales.
+WITH CTE_RevenuebySalesperson AS
+(
+SELECT
+salesperson_id,
+destination_region_id AS Region_id,
+SUM(gross_sales_usd) Salesperson_Revenue
+FROM dbo.clean_pharma_sales
+GROUP BY 
+salesperson_id,
+destination_region_id
+)
+SELECT
+CRS.salesperson_id,
+CRS.Region_id,
+DPR.regional_manager,
+CRS.salesperson_revenue
+FROM CTE_Revenuebysalesperson AS CRS
+JOIN dbo.pharma_regions AS DPR
+ON CRS.Region_id = DPR.region_id;
+
+--Find the total sales revenue generated, treating any transaction missing a salesperson ID as 'House Account'.
+SELECT 
+transaction_id,
+gross_sales_usd,
+CASE 
+    WHEN salesperson_id IS NULL THEN 'House Account'
+    ELSE salesperson_id
+END Salesperson_id
+FROM dbo.clean_pharma_sales;
+
+--Find which day of the week (e.g., Monday, Tuesday) generates the highest transaction volume.
+SELECT 
+DATENAME(WEEKDAY,TRY_CAST(order_date AS DATE)) Day_name,
+COUNT(transaction_id) NumberOftransaction
+FROM dbo.clean_pharma_sales
+WHERE DATENAME(WEEKDAY,TRY_CAST(order_date AS DATE)) IS NOT NULL
+GROUP BY DATENAME(WEEKDAY,TRY_CAST(order_date AS DATE))
+ORDER BY NumberOftransaction DESC;
+
+--Divide all products into four equal performance quartiles based on total revenue.
+WITH CTE_Totalrevenue AS
+(
+SELECT 
+Product_id,
+SUM(gross_sales_usd) Totalrevenue
+FROM dbo.clean_pharma_sales
+GROUP BY Product_id
+),
+CTE_Buckets AS
+(
+SELECT 
+Product_id,
+Totalrevenue,
+NTILE(4) OVER(ORDER BY Totalrevenue DESC) RevenueBuckets
+FROM CTE_Totalrevenue
+)
+SELECT 
+Product_id,
+TotalRevenue,
+CASE 
+WHEN RevenueBuckets = 1 THEN 'High Performance'
+WHEN RevenueBuckets = 2 THEN 'Good Performance'
+WHEN RevenueBuckets = 3 THEN 'Low Performance'
+WHEN RevenueBuckets = 4 THEN 'Poor Performance'
+END Revenue_segmentataion
+FROM CTE_Buckets
+WHERE Product_id IS NOT NULL
+ORDER BY TotalRevenue DESC;
+
+--Flag transactions where a high-volume shipment ($>500$ units) resulted in zero revenue.
+SELECT
+transaction_id,
+units_shipped,
+gross_sales_usd,
+CASE 
+    WHEN units_shipped > 500 AND gross_sales_usd = 0 THEN 'Red'
+    ELSE 'Green'
+END Segment
+FROM dbo.clean_pharma_sales;
+
+--Find the top 3 performing salespeople based on revenue generation.
+SELECT TOP 3
+salesperson_id,
+SUM(TRY_CAST((gross_sales_usd) AS DECIMAL (12,2))) TotalRevenue
+FROM dbo.clean_pharma_sales
+GROUP BY salesperson_id
+ORDER BY TotalRevenue DESC ;
+
+--Audit transactions to ensure no order dates occur in the future relative to the current day.
+SELECT 
+transaction_id,
+GETDATE() Today_date,
+TRY_CAST(order_date AS DATE) Order_date
+FROM dbo.clean_pharma_sales
+WHERE TRY_CAST(order_date AS DATE) > GETDATE();
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
