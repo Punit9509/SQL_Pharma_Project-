@@ -1,0 +1,45 @@
+--Getdate (current date & time)
+SELECT 
+GETDATE() Todaydate
+
+--Only current date
+SELECT 
+CAST(GETDATE() AS DATE) Todaydate
+
+--DATEADD(period, number, date)
+SELECT 
+CONVERT(VARCHAR(10), TRY_PARSE(order_date AS DATE USING 'en-GB'),105),
+DATEADD(Month, 3,TRY_PARSE(order_date AS DATE USING 'en-GB'))
+FROM dbo.clean_pharma_sales;
+
+--DATEDIFF(period, start_date, end_date)
+WITH CTE_CLEANDATE AS
+(
+SELECT 
+CONVERT(VARCHAR(10), TRY_PARSE(order_date AS DATE USING 'en-gb'), 105) Clean_date,
+TRY_PARSE(order_date AS DATE USING 'en-gb') dates,
+DATEADD(Month, 3, TRY_PARSE(order_date AS DATE USING 'en-gb')) Next_date
+FROM dbo.clean_pharma_sales
+)
+SELECT 
+DATEDIFF(Day,dates, next_date) Difference
+FROM CTE_CLEANDATE;
+
+--DATEPART(period, date)
+SELECT
+Order_date,
+CONVERT(VARCHAR(10), TRY_PARSE(order_date AS DATE USING 'en-gb'),105) Clean_date,
+DATEPART(MONTH, TRY_PARSE(order_date AS DATE USING 'en-gb')) Month_number,
+DATENAME(MONTH, TRY_PARSE(order_date AS DATE USING 'en-gb')) Month_name
+FROM dbo.clean_pharma_sales
+WHERE CONVERT(VARCHAR(10), TRY_PARSE(order_date AS DATE USING 'en-gb'),105) IS NOT NULL
+ORDER BY Month_number;
+
+--
+SELECT 
+order_date,
+TRY_CAST(order_date AS DATE) YYYY_DD_MM,
+TRY_PARSE(order_date AS DATE USING 'en-gb') YYYY_MM_DD,
+CONVERT(VARCHAR(10), order_date, 105) Textformat,
+CONVERT(VARCHAR(10), TRY_PARSE(order_date AS DATE USING 'en-gb'),105) Clean_dateformat
+FROM dbo.clean_pharma_sales
